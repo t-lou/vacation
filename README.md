@@ -21,3 +21,10 @@ Colleagues can also modify the personal leaves.
 
 The content of [qppstudio](https://www.qppstudio.net/worldwide-public-holidays/country-portal.htm) is grabbed.
 You may select the country and check, which code to use for a country or region.
+
+## Proxy configuration
+
+Without a proxy file, urllib uses the usual proxy environment variables.
+To configure a proxy for this project instead, copy `.proxy.yaml.example` to
+`.proxy.yaml` next to `vacation.py` and replace the example URLs. Set `https`
+for holiday downloads. The proxy file is ignored by Git.

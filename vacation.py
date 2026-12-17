@@ -1,11 +1,33 @@
 #! /bin/env python3
+import datetime
 import re
 import urllib
 import urllib.request
-import datetime
-import yaml
+from pathlib import Path
 
 import pandas
+import yaml
+
+
+def configure_proxy(path: Path) -> None:
+    if not path.exists():
+        return
+
+    with path.open(encoding="utf-8") as proxy_file:
+        proxies = yaml.safe_load(proxy_file)
+    if (
+        not isinstance(proxies, dict)
+        or not proxies
+        or not all(
+            isinstance(scheme, str) and scheme and isinstance(url, str) and url
+            for scheme, url in proxies.items()
+        )
+    ):
+        raise ValueError(f"{path} must contain proxy schemes mapped to URLs")
+
+    urllib.request.install_opener(
+        urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+    )
 
 
 def grab_holiday(year: int, code: str) -> list:
@@ -19,10 +41,10 @@ def grab_holiday(year: int, code: str) -> list:
         List of strings representing the date of public holidays.
     """
     url = f"https://www.qppstudio.net/publicholidays{year}/{code}.htm"
-    pattern = '<time datetime="\d\d\d\d-\d\d-\d\d">'
+    pattern = r'<time datetime="\d\d\d\d-\d\d-\d\d">'
     text = urllib.request.urlopen(url).read().decode("utf8")
     matches = re.findall(pattern, text)
-    return set(it[21:-2] for it in matches)
+    return {it[21:-2] for it in matches}
 
 
 def load_config() -> dict:
@@ -40,14 +62,13 @@ def load_config() -> dict:
 
 def main():
     config = load_config()
+    configure_proxy(Path(__file__).with_name(".proxy.yaml"))
     this_year = config["year"]
     countries = {country["code"]: country["display"] for country in config["countries"]}
 
-    holidays = {
-        country: grab_holiday(this_year, country) for country in countries.keys()
-    }
+    holidays = {country: grab_holiday(this_year, country) for country in countries}
 
-    data = dict()
+    data = {}
 
     date = datetime.datetime(year=this_year, month=1, day=1)
     one_day = datetime.timedelta(days=1)
@@ -57,7 +78,7 @@ def main():
         str_day = date.strftime("%m-%d")
 
         if str_month not in data:
-            data[str_month] = dict()
+            data[str_month] = {}
 
         data[str_month][str_day] = [
             country for country in countries if str_day in holidays[country]
@@ -79,7 +100,7 @@ def main():
 
     with pandas.ExcelWriter(config["output"], engine="xlsxwriter") as writer:
         for month, month_data in data.items():
-            dates = sorted(list(month_data.keys()))
+            dates = sorted(month_data.keys())
             to_write = {"Date": dates}
             to_write.update(
                 {
@@ -97,7 +118,7 @@ def main():
                 {person: [free] * len(month_data) for person in config["persons"]}
             )
             pandas.DataFrame(to_write).style.map(
-                lambda x: colorization[x] if x in colorization else ""
+                lambda x: colorization.get(x, "")
             ).to_excel(writer, sheet_name=month, index=False)
             writer.sheets[month].set_column(1, len(to_write) - 1, col_width)
 

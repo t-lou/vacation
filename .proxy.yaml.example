@@ -1,0 +1,3 @@
+http: http://proxy.example:3128
+https: http://proxy.example:3128
+ftp: http://proxy.example:3128
