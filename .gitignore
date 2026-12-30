@@ -1,2 +1,6 @@
 .ruff_cache
 .proxy.yaml
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.xlsx

@@ -7,17 +7,29 @@ This Python tools aims at creating an Excel file to show when each region has pu
 Colleagues can also modify the personal leaves.
 
 ## Dependency:
-- Python3
+- Python 3.11 or newer
 - pyyaml
 - pandas
 - xlsxwriter
 - jinja2
 
+Install the project and dependencies:
+
+```bash
+python -m pip install -e .
+```
+
 ## Use
 
 - add countries and regions in config
 - add or remove the names for personal availability
-- run the script
+- run `vacation-calendar` (or `python vacation.py`)
+
+Optional command-line overrides:
+
+```bash
+vacation-calendar --config config.yml --year 2026 --output Vacation.xlsx
+```
 
 The content of [qppstudio](https://www.qppstudio.net/worldwide-public-holidays/country-portal.htm) is grabbed.
 You may select the country and check, which code to use for a country or region.
