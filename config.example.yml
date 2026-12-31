@@ -1,0 +1,10 @@
+# Copy to config.yml and adjust.
+year: 2027
+output: Vacation.xlsx
+countries:
+  # code: as used by qppstudio.net, display: column title
+  - code: germany
+    display: Germany
+persons:
+  - Ada
+  - Grace

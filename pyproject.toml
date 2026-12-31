@@ -1,28 +1,26 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "vacation-calendar"
-version = "1.0.0"
-description = "Create an Excel vacation and public holiday calendar"
+version = "0.2.0"
+description = "Excel calendar of public holidays for international teams"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = [
-  "pandas>=2.2",
-  "PyYAML>=6",
-  "XlsxWriter>=3",
-  "Jinja2>=3",
-]
+dependencies = ["pyyaml", "xlsxwriter"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "openpyxl"]
 
 [project.scripts]
 vacation-calendar = "vacation:main"
 
-[tool.ruff]
-target-version = "py314"
+[tool.setuptools]
+py-modules = ["vacation"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]

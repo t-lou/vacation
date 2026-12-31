@@ -1,42 +1,49 @@
 # Vacation calendar for international teams
 
-Working in an international team may not be so easy, when colleagues in different countries have different national or regional holidays.
-Then we don't know when to avoid demos and meetings.
-This Python tools aims at creating an Excel file to show when each region has public holiday.
+Colleagues in different countries have different national and regional
+holidays, so it's easy to plan a demo or meeting on someone's day off. This
+tool creates an Excel file with one sheet per month that shows which region is
+on holiday when. Each person also gets a column to fill in their own leave.
 
-Colleagues can also modify the personal leaves.
+## Setup
 
-## Dependency:
-- Python 3.11 or newer
-- pyyaml
-- pandas
-- xlsxwriter
-- jinja2
-
-Install the project and dependencies:
+Needs Python 3.11 or newer.
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 python -m pip install -e .
+cp config.example.yml config.yml   # skip if you already have a config.yml
 ```
 
 ## Use
 
-- add countries and regions in config
-- add or remove the names for personal availability
-- run `vacation-calendar` (or `python vacation.py`)
-
-Optional command-line overrides:
+Put your countries, regions and names into `config.yml`, then run:
 
 ```bash
-vacation-calendar --config config.yml --year 2026 --output Vacation.xlsx
+vacation-calendar                  # or: python vacation.py
+vacation-calendar --year 2027 --output Vacation.xlsx
 ```
 
-The content of [qppstudio](https://www.qppstudio.net/worldwide-public-holidays/country-portal.htm) is grabbed.
-You may select the country and check, which code to use for a country or region.
+A relative `--output` is placed next to the config file.
 
-## Proxy configuration
+Running it again overwrites the output file, **including any leave people have
+typed in**. Use a new file name if you want to keep the old one.
 
-Without a proxy file, urllib uses the usual proxy environment variables.
-To configure a proxy for this project instead, copy `.proxy.yaml.example` to
-`.proxy.yaml` next to `vacation.py` and replace the example URLs. Set `https`
-for holiday downloads. The proxy file is ignored by Git.
+Holidays are scraped from
+[qppstudio](https://www.qppstudio.net/worldwide-public-holidays/country-portal.htm).
+Look up your country or region there to find the code to use.
+
+## Proxy
+
+The usual proxy environment variables work. To set a proxy just for this tool,
+copy `.proxy.yaml.example` to `.proxy.yaml` next to `vacation.py` and set the
+`https` URL. Git ignores that file.
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+pytest
+ruff check . && ruff format --check .
+```

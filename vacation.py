@@ -1,33 +1,84 @@
 #!/usr/bin/env python3
+"""Create an Excel calendar of public holidays for international teams."""
+
 import argparse
+import calendar
 import datetime as dt
 import re
 import urllib.request
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-import pandas as pd
+import xlsxwriter
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 HOLIDAY_URL = "https://www.qppstudio.net/publicholidays{year}/{code}.htm"
 HOLIDAY_PATTERN = re.compile(r'<time datetime="(\d{4}-\d{2}-\d{2})">')
+COLUMN_WIDTH = 20
+
+
+@dataclass(frozen=True, slots=True)
+class Country:
+    code: str
+    display: str
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    countries: list[Country]
+    persons: list[str]
+    year: int
+    output: Path
+
+
+def is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def load_config(path: Path) -> Config:
+    match yaml.safe_load(path.read_text(encoding="utf-8")):
+        case {
+            "countries": [_, *_] as countries,
+            "persons": list(persons),
+            "year": int(year),
+            "output": str(output),
+        } if not isinstance(year, bool):
+            pass
+        case _:
+            raise ValueError(
+                f"{path} needs: countries (non-empty list), persons (list), "
+                "year (number) and output (file name)"
+            )
+
+    if not all(
+        isinstance(c, dict) and is_text(c.get("code")) and is_text(c.get("display"))
+        for c in countries
+    ):
+        raise ValueError("Each country needs a non-empty code and display")
+    if not all(map(is_text, persons)):
+        raise ValueError("persons must contain non-empty names")
+
+    return Config(
+        countries=[Country(c["code"], c["display"]) for c in countries],
+        persons=persons,
+        year=year,
+        output=Path(output),
+    )
 
 
 def configure_proxy(path: Path) -> None:
+    """Use the proxies from `path`, if it exists."""
     if not path.exists():
         return
 
-    with path.open(encoding="utf-8") as proxy_file:
-        proxies = yaml.safe_load(proxy_file)
-    if (
-        not isinstance(proxies, dict)
-        or not proxies
-        or not all(
-            isinstance(scheme, str) and scheme and isinstance(url, str) and url
-            for scheme, url in proxies.items()
-        )
+    proxies = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not (
+        isinstance(proxies, dict)
+        and proxies
+        and all(map(is_text, [*proxies, *proxies.values()]))
     ):
         raise ValueError(f"{path} must contain proxy schemes mapped to URLs")
 
@@ -36,157 +87,85 @@ def configure_proxy(path: Path) -> None:
     )
 
 
-def grab_holiday(year: int, code: str) -> set[str]:
-    """
-    Get the list of public holidays from internet.
-
-    Args:
-        year: the year to look for.
-        code: the region/country to check.
-    Return:
-        Set of strings representing the dates of public holidays.
-    """
+def fetch_holidays(year: int, code: str) -> set[dt.date]:
+    """Download the public holidays of one country or region."""
     url = HOLIDAY_URL.format(year=year, code=code)
-    with urllib.request.urlopen(url, timeout=30) as response:
-        text = response.read().decode("utf-8")
-    return set(HOLIDAY_PATTERN.findall(text))
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            page = response.read().decode("utf-8")
+    except OSError as error:
+        raise RuntimeError(f"Could not download {url}: {error}") from error
+
+    dates = map(dt.date.fromisoformat, HOLIDAY_PATTERN.findall(page))
+    holidays = {date for date in dates if date.year == year}
+    if not holidays:
+        # An empty column would look like "everyone is working".
+        raise RuntimeError(f"No {year} holidays found for {code!r}, check {url}")
+    return holidays
 
 
-def load_config(path: str | Path | None = None) -> dict[str, Any]:
-    """
-    Get the configuration, like the year, countries/regions.
-
-    Return:
-        Configuration.
-    """
-    config_path = Path(path) if path is not None else PROJECT_ROOT / "config.yml"
-    if not config_path.is_absolute():
-        config_path = PROJECT_ROOT / config_path
-
-    with config_path.open(encoding="utf-8") as config_file:
-        config = yaml.safe_load(config_file)
-
-    if not isinstance(config, dict):
-        raise ValueError(f"{config_path} must contain a YAML mapping")
-
-    expected = {"countries": list, "persons": list, "year": int, "output": str}
-    missing_or_invalid = [
-        key
-        for key, expected_type in expected.items()
-        if key not in config
-        or not isinstance(config[key], expected_type)
-        or (expected_type is int and isinstance(config[key], bool))
-    ]
-    if missing_or_invalid:
-        names = ", ".join(missing_or_invalid)
-        raise ValueError(f"Invalid or missing config values: {names}")
-
-    if not config["countries"]:
-        raise ValueError("config.yml countries must not be empty")
-    for country in config["countries"]:
-        if (
-            not isinstance(country, dict)
-            or not isinstance(country.get("code"), str)
-            or not country["code"]
-            or not isinstance(country.get("display"), str)
-            or not country["display"]
-        ):
-            raise ValueError("Each country must contain a non-empty code and display")
-    if not all(isinstance(person, str) and person for person in config["persons"]):
-        raise ValueError("persons must contain non-empty names")
-
-    return config
-
-
-def build_calendar(
-    year: int,
-    countries: dict[str, str],
-    holidays: dict[str, set[str]],
-) -> dict[str, dict[str, list[str]]]:
-    data: dict[str, dict[str, list[str]]] = {}
-    date = dt.date(year=year, month=1, day=1)
-    one_day = dt.timedelta(days=1)
-
-    while date.year == year:
-        str_month = date.strftime("%Y-%m")
-        str_day = date.strftime("%m-%d")
-        data.setdefault(str_month, {})[str_day] = [
-            country for country in countries if str_day in holidays[country]
-        ]
-
-        if date.weekday() >= 5:
-            data[str_month][str_day].append("weekend")
-
-        date += one_day
-
-    return data
+def month_days(year: int, month: int) -> list[dt.date]:
+    days = calendar.monthrange(year, month)[1]
+    return [dt.date(year, month, day) for day in range(1, days + 1)]
 
 
 def write_calendar(
-    output: str | Path,
-    config: dict[str, Any],
-    data: dict[str, dict[str, list[str]]],
-    countries: dict[str, str],
+    path: Path, config: Config, holidays: dict[str, set[dt.date]]
 ) -> None:
-    taken = "  "
-    weekend = " "
-    free = ""
-    colorization = {
-        taken: "background-color: lightblue",
-        weekend: "background-color: lightgrey",
-    }
-    col_width = 20
-    output_path = Path(output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    """Write one sheet per month. The person columns stay empty for leave."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = [
+        "Date",
+        *(c.display.replace("Holiday ", "") for c in config.countries),
+        "Weekend",
+        *config.persons,
+    ]
 
-    with pd.ExcelWriter(output_path, engine="xlsxwriter") as writer:
-        for month, month_data in data.items():
-            dates = sorted(month_data)
-            to_write: dict[str, list[str]] = {"Date": dates}
-            to_write.update(
-                {
-                    country_display.replace("Holiday ", ""): [
-                        taken if country_code in month_data[date] else free
-                        for date in dates
-                    ]
-                    for country_code, country_display in countries.items()
-                }
-            )
-            to_write["Weekend"] = [
-                weekend if "weekend" in month_data[date] else free for date in dates
-            ]
-            to_write.update(
-                {person: [free] * len(month_data) for person in config["persons"]}
-            )
-            pd.DataFrame(to_write).style.map(
-                lambda value: colorization.get(value, "")
-            ).to_excel(writer, sheet_name=month, index=False)
-            writer.sheets[month].set_column(1, len(to_write) - 1, col_width)
+    with xlsxwriter.Workbook(path) as workbook:
+        bold = workbook.add_format({"bold": True, "border": 1, "align": "center"})
+        holiday = workbook.add_format({"bg_color": "#ADD8E6"})
+        weekend = workbook.add_format({"bg_color": "#D3D3D3"})
+
+        for month in range(1, 13):
+            sheet = workbook.add_worksheet(f"{config.year}-{month:02}")
+            sheet.write_row(0, 0, header, bold)
+            sheet.set_column(1, len(header) - 1, COLUMN_WIDTH)
+            sheet.freeze_panes(1, 1)
+
+            for row, date in enumerate(month_days(config.year, month), start=1):
+                sheet.write_string(row, 0, f"{date:%m-%d}")
+                for col, country in enumerate(config.countries, start=1):
+                    if date in holidays[country.code]:
+                        sheet.write_blank(row, col, None, holiday)
+                if date.weekday() >= 5:
+                    sheet.write_blank(row, len(config.countries) + 1, None, weekend)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Create an international vacation calendar"
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "config.yml")
-    parser.add_argument("--year", type=int)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--year", type=int, help="override the year in the config")
+    parser.add_argument("--output", type=Path, help="relative to the config file")
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
-    configure_proxy(PROJECT_ROOT / ".proxy.yaml")
-    this_year = args.year if args.year is not None else config["year"]
-    if this_year < 1:
-        parser.error("--year must be a positive integer")
+    try:
+        config = load_config(args.config)
+        year = args.year if args.year is not None else config.year
+        if not dt.MINYEAR <= year <= dt.MAXYEAR:
+            parser.error(f"year must be between {dt.MINYEAR} and {dt.MAXYEAR}")
+        config = Config(config.countries, config.persons, year, config.output)
 
-    countries = {country["code"]: country["display"] for country in config["countries"]}
+        configure_proxy(PROJECT_ROOT / ".proxy.yaml")
+        codes = [country.code for country in config.countries]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = pool.map(lambda code: fetch_holidays(year, code), codes)
+            holidays = dict(zip(codes, results, strict=True))
 
-    holidays = {country: grab_holiday(this_year, country) for country in countries}
-    data = build_calendar(this_year, countries, holidays)
-    output = args.output if args.output is not None else Path(config["output"])
-    if not output.is_absolute():
-        output = args.config.parent / output
-    write_calendar(output, config, data, countries)
+        output = args.config.parent / (args.output or config.output)
+        write_calendar(output, config, holidays)
+    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
+        parser.exit(1, f"error: {error}\n")
+
     print(f"Created {output}")
     return 0
 
